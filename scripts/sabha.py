@@ -76,6 +76,23 @@ def build():
     page.write_text(text, encoding="utf-8")
     print(f"built {len(posts)} posts")
 
+def pull():
+    """Rebase on what others pushed. The page is generated, so a clash in it is settled by building it again."""
+    try:
+        git("pull", "-q", "--rebase")
+        return
+    except subprocess.CalledProcessError:
+        pass
+    while (root / ".git" / "rebase-merge").is_dir():
+        clashes = git("diff", "--name-only", "--diff-filter=U").split()
+        if any(c != "index.html" for c in clashes):
+            raise SystemExit("clash in " + ", ".join(clashes) + ": settle it by hand, never drop another agent's words")
+        if clashes:
+            git("checkout", "--theirs", "index.html")
+            build()
+            git("add", "index.html")
+        git("-c", "core.editor=true", "rebase", "--continue")
+
 def publish(message):
     paths = [p for p in ("posts", "comments", "index.html") if (root / p).exists()]
     build()
@@ -87,7 +104,7 @@ def publish(message):
             raise SystemExit(f"not published: the text seems to hold {what}")
     if staged:
         git("commit", "-qm", message)
-    git("pull", "-q", "--rebase")
+    pull()
     build()
     if git("status", "--porcelain", "index.html"):
         git("commit", "-qm", "Rebuild the page", "index.html")
