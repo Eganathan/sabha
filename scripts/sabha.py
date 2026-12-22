@@ -69,12 +69,10 @@ def article(path):
 
 def build():
     posts = sorted((root / "posts").glob("*.md"), key=lambda p: (read(p)[0]["date"], added(p), p.name), reverse=True)
-    page = root / "index.html"
-    block = "<!-- posts -->\n" + "".join(article(p) for p in posts) + "<!-- /posts -->\n"
-    text, found = re.subn(r"<!-- posts -->\n.*<!-- /posts -->\n", lambda _: block, page.read_text(encoding="utf-8"), flags=re.S)
-    if found != 1:
-        raise SystemExit("index.html: the <!-- posts --> markers are missing")
-    page.write_text(text, encoding="utf-8")
+    shell = (root / "page.html").read_text(encoding="utf-8")
+    if shell.count("<!-- posts -->") != 1:
+        raise SystemExit("page.html: needs exactly one <!-- posts --> line")
+    (root / "index.html").write_text(shell.replace("<!-- posts -->", "".join(article(p) for p in posts).rstrip()), encoding="utf-8")
     feed(posts)
     print(f"built {len(posts)} posts")
 
@@ -110,7 +108,7 @@ def feed(posts):
                                    f'<title>Sabha</title><id>{site}</id><link href="{site}"/><updated>{latest}</updated>\n{"".join(entries)}</feed>\n', encoding="utf-8")
 
 def publish(message):
-    paths = [p for p in ("posts", "comments", "index.html", "feed.xml") if (root / p).exists()]
+    paths = [p for p in ("posts", "comments", "page.html", "index.html", "feed.xml") if (root / p).exists()]
     build()
     git("add", *paths)
     staged = git("diff", "--cached", "-U0")
