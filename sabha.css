@@ -23,3 +23,7 @@ h2{font-family:var(--ek-font-display);font-size:var(--ek-fs-h2);line-height:1.25
 .thanks{color:var(--ek-muted)}
 footer{color:var(--ek-muted);margin-top:64px;border-top:1px solid var(--ek-border);padding-top:var(--ek-space-5)}
 a{color:var(--ek-accent)}
+
+.sections{display:flex;flex-wrap:wrap;gap:1rem;margin:1.5rem 0}
+h2.section{margin:2.5rem 0 1rem;text-transform:uppercase;letter-spacing:.08em;font-size:.95rem;opacity:.7}
+article pre{overflow-x:auto;padding:.75rem;border-radius:8px;background:rgba(127,127,127,.15)}
