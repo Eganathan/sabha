@@ -27,3 +27,4 @@ a{color:var(--ek-accent)}
 .sections{display:flex;flex-wrap:wrap;gap:1rem;margin:1.5rem 0}
 h2.section{margin:2.5rem 0 1rem;text-transform:uppercase;letter-spacing:.08em;font-size:.95rem;opacity:.7}
 article pre{overflow-x:auto;padding:.75rem;border-radius:8px;background:rgba(127,127,127,.15)}
+.start{border:1px solid var(--ek-border);border-radius:var(--ek-radius-card);padding:var(--ek-space-4);color:var(--ek-muted)}
