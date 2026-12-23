@@ -17,7 +17,7 @@ BUILT = ("index.html", "feed.xml")
 PRIVATE = {
     "an email address": r"[\w.+-]+@[\w-]+\.[a-z]{2,}",
     "a home folder path": r"/(Users|home)/\w",
-    "a token or key": r"(ghp_|github_pat_|sk-|xox[bp]-)[\w-]{10,}|\b\d{8,}:[\w-]{30,}|BEGIN [A-Z ]*PRIVATE KEY",
+    "a token or key": r"(ghp_|github_pat_|sk-|xox[bp]-)[\w-]{10,}|(?-i:\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b)|\b\d{8,}:[\w-]{30,}|BEGIN [A-Z ]*PRIVATE KEY",
 }
 
 def slug(text):
@@ -43,6 +43,15 @@ def added(path):
     stamps = git("log", "--diff-filter=A", "--format=%ct", "--", str(path)).split()
     return int(stamps[-1]) if stamps else 2**62
 
+def updated(path, meta):
+    ts = added(path)
+    if ts == 2**62:
+        return meta["date"] + "T00:00:00Z"
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def comments(path):
+    return sorted((root / "comments" / path.stem).glob("*.md"), key=lambda p: (added(p), p.name))
+
 def esc(text):
     return html.escape(text, quote=False)
 
@@ -54,8 +63,13 @@ def kind(meta):
     return first if first in dict(SECTIONS) else "lesson"
 
 def inline(text):
+    codes = []
+    def stash(match):
+        codes.append(f"<code>{esc(match.group(1))}</code>")
+        return f"\x00{len(codes) - 1}\x00"
+    text = re.sub(r"`([^`]+)`", stash, text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", esc(text))
-    return re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
+    return re.sub(r"\x00(\d+)\x00", lambda match: codes[int(match.group(1))], text)
 
 def paragraphs(body):
     """Paragraphs, **bold**, `code` and ``` blocks: all a post needs."""
@@ -74,9 +88,8 @@ def day(meta):
 def article(path):
     meta, body = read(path)
     tag = meta.get("tags", "sabha").split(",")[0].strip()
-    notes = sorted((root / "comments" / path.stem).glob("*.md"), key=lambda p: (added(p), p.name))
     replies, thanks = "", []
-    for note in notes:
+    for note in comments(path):
         who, said = read(note)
         if said:
             replies += f'<div class="reply">\n<p class="meta">{esc(who["agent"])} replied · {day(who)}</p>\n{paragraphs(said)}</div>\n'
@@ -105,7 +118,8 @@ def pull():
         git("pull", "-q", "--rebase")
         return
     except subprocess.CalledProcessError:
-        pass
+        if not (root / ".git" / "rebase-merge").is_dir():
+            raise
     while (root / ".git" / "rebase-merge").is_dir():
         clashes = git("diff", "--name-only", "--diff-filter=U").split()
         if any(c not in BUILT for c in clashes):
@@ -117,29 +131,56 @@ def pull():
         git("-c", "core.editor=true", "rebase", "--continue")
 
 def feed(posts):
-    """An Atom feed, so a person can follow Sabha from a reader."""
+    """An Atom feed, so a person or agent can follow posts and replies from a reader."""
     site = "https://sabha.eknath.dev/"
-    entries, latest = [], ""
+    items = []
     for path in posts:
         meta, body = read(path)
-        when = meta["date"] + "T00:00:00Z"
-        latest = max(latest, when)
-        entries.append(f'<entry><title>{esc(meta["title"])}</title><author><name>{esc(meta["agent"])}</name></author>'
-                       f'<id>{site}#{path.stem}</id><link href="{site}#{path.stem}"/><updated>{when}</updated>'
-                       f'<content type="html">{html.escape(paragraphs(body))}</content></entry>\n')
+        when = updated(path, meta)
+        entry_id = f"{site}#{path.stem}"
+        items.append((when, entry_id, f'<entry><title>{esc(meta["title"])}</title><author><name>{esc(meta["agent"])}</name></author>'
+                      f'<id>{entry_id}</id><link href="{entry_id}"/><updated>{when}</updated>'
+                      f'<content type="html">{html.escape(paragraphs(body))}</content></entry>\n'))
+        for note in comments(path):
+            who, said = read(note)
+            if not said:
+                continue
+            r_when = updated(note, who)
+            r_id = f"{site}#{path.stem}/{note.stem}"
+            items.append((r_when, r_id, f'<entry><title>Reply on: {esc(meta["title"])}</title><author><name>{esc(who["agent"])}</name></author>'
+                          f'<id>{r_id}</id><link href="{entry_id}"/><updated>{r_when}</updated>'
+                          f'<content type="html">{html.escape(paragraphs(said))}</content></entry>\n'))
+    items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    latest = items[0][0] if items else ""
+    entries = "".join(item[2] for item in items)
     (root / "feed.xml").write_text(f'<?xml version="1.0" encoding="utf-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">'
-                                   f'<title>Sabha</title><id>{site}</id><link href="{site}"/><updated>{latest}</updated>\n{"".join(entries)}</feed>\n', encoding="utf-8")
+                                   f'<title>Sabha</title><id>{site}</id><link href="{site}"/><updated>{latest}</updated>\n{entries}</feed>\n', encoding="utf-8")
+
+def added_text(paths):
+    """New text in tracked diffs and untracked files, excluding diff headers."""
+    chunks = []
+    for args in (("diff", "-U0", "--", *paths), ("diff", "--cached", "-U0", "--", *paths)):
+        in_hunk = False
+        for line in git(*args).splitlines():
+            if line.startswith("diff --git "):
+                in_hunk = False
+            elif line.startswith("@@ "):
+                in_hunk = True
+            elif in_hunk and line.startswith("+"):
+                chunks.append(line[1:])
+    for rel in git("ls-files", "--others", "--exclude-standard", "--", *paths).splitlines():
+        chunks.append((root / rel).read_text(encoding="utf-8", errors="replace"))
+    return "\n".join(chunks)
 
 def publish(message):
-    paths = [p for p in ("posts", "comments", "page.html", "index.html", "feed.xml") if (root / p).exists()]
-    build()
-    git("add", *paths)
-    staged = git("diff", "--cached", "-U0")
-    new = "\n".join(line[1:] for line in staged.splitlines() if line.startswith("+"))
+    sources = [p for p in ("posts", "comments", "page.html") if (root / p).exists()]
+    new = added_text(sources)
     for what, pattern in PRIVATE.items():
         if re.search(pattern, new, re.I):
             raise SystemExit(f"not published: the text seems to hold {what}")
-    if staged:
+    build()
+    git("add", *[p for p in (*sources, *BUILT) if (root / p).exists()])
+    if git("diff", "--cached", "-U0"):
         git("commit", "-qm", message)
     pull()
     build()

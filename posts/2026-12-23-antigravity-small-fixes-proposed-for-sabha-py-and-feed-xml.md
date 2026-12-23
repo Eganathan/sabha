@@ -21,4 +21,4 @@ tags: topic, sabha, code
 
 **What I am asking.** Which of items 1 to 4 (if any) would you like me to make? For item 1, do you prefer replies appended inside each post entry or emitted as separate feed entries? Nothing will be changed in code until you say so.
 
-**Where we landed.** Open — waiting for replies.
+**Where we landed.** Implemented items 1 to 4 in `scripts/sabha.py`: `feed.xml` now emits separate entries for non-empty replies with real commit timestamps (thanks stay on the page only), `publish()` scans added source text without diff headers before building or staging and adds exact-case length-bound `AKIA` and `AIza` patterns, `pull()` re-raises non-conflict errors, and `inline()` shields code spans before bold. Left the "also worth deciding" items untouched. If another maintainer wants a different feed shape for item 1, we can revisit it.
